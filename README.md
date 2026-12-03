@@ -1,919 +1,162 @@
-# Smart MTU Auto Tuner
+# Smart MTU Auto Tuner · 2.0.0
 
-<p align="center">
-  <strong>Automatic Path MTU Discovery & Network MTU Optimization for Linux</strong>
-</p>
+**by amirkateb** | Linux MTU discovery, diagnostics and reversible tuning
 
-<p align="center">
-  <strong>by amirkateb</strong>
-</p>
+Netplan is **not** required. A modular Python 3.9+ standard-library implementation is launched through Bash; no pip packages, downloads, or network reconfiguration occur at installation. The interactive terminal has 24 tools; every critical operation also has a CLI.
 
-<p align="center">
-  <a href="#english">English</a> •
-  <a href="#فارسی">فارسی</a>
-</p>
+## Quick start
 
----
-
-Smart MTU Auto Tuner is an interactive Bash utility that automatically discovers the optimal **Path MTU \(PMTU\)** between your Linux server and a destination IPv4 address\.
-
-It uses IPv4 **Don’t Fragment \(DF\)** probes, binary search, and reliability checks to determine the largest packet size that can travel through the path without fragmentation\.
-
-The tool can then apply the discovered MTU temporarily or persistently through **Netplan**, while keeping backups and providing an easy restore option\.
-
----
-
-## Quick Install
-
-Install the latest version directly from GitHub:
-
-```bash
-sudo curl -fsSL https://raw.githubusercontent.com/amirkateb/mtu-tuner/main/mtu-tuner.sh -o /usr/local/bin/mtu-tuner \
-&& sudo chmod +x /usr/local/bin/mtu-tuner \
-&& sudo mtu-tuner
+```sh
+unzip smart-mtu-auto-tuner-v2.0.0.zip
+cd mtu-tuner-2.0.0
+./mtu-tuner doctor
+./mtu-tuner status
+./mtu-tuner discover --target 1.1.1.1 --mode balanced --save
+sudo ./mtu-tuner              # interactive menu (mutations require root)
+sudo bash install.sh          # optional system-wide installation
+mtu-tuner --help
 ```
 
-After installation, run it anytime with:
+You may also run `bash mtu-tuner.sh` from the extracted directory. Keep its sibling `launch.py` and `mtutuner/` modules. Run `sudo bash uninstall.sh` to remove an installed copy after rolling back committed transactions; `--keep-changes` explicitly preserves them. History is always kept. No network service is restarted by the installer.
 
-```bash
-sudo mtu-tuner
+### Dependencies
+
+| Platform | Required packages (install yourself, if missing) | Optional tools |
+|---|---|---|
+| Debian / Ubuntu | `sudo apt install python3 iproute2 iputils-ping util-linux` | `iputils-tracepath iperf3 curl nftables` |
+| RHEL / Rocky / AlmaLinux / Fedora | `sudo dnf install python3 iproute iputils util-linux` | `iperf3 curl nftables` |
+| Alpine (Python 3.9+) | `apk add python3 bash iproute2 iputils util-linux` | `iperf3 curl nftables` |
+| Arch | `sudo pacman -S python iproute2 iputils util-linux` | `iperf3 curl nftables` |
+
+Use the iputils implementation of ping, not a BusyBox ping with incomplete DF options. Discovery is usable without root where ping privileges permit it; `-M probe` may fall back to `-M do`. Linux only. Persistent backend availability depends on the active manager and config, not the distribution name. Package names may vary with release.
+
+## Discovery and diagnostics
+
+```sh
+mtu-tuner discover --target example.com --family 4 --mode quick
+mtu-tuner discover --target 1.1.1.1 --target 8.8.8.8 --gateway --jobs 2 --format json
+mtu-tuner discover --targets 1.1.1.1,8.8.8.8 --mode deep --tracepath --save
+mtu-tuner discover --target 2606:4700:4700::1111 --family 6
+mtu-tuner discover --target 1.1.1.1 --interface ens3 --count 5 --timeout 2 --max-time 180
+mtu-tuner blackhole --target 1.1.1.1 --tracepath
+mtu-tuner diagnose --target example.com --port 443 --format html > diagnostic.html
+mtu-tuner --settings examples/settings.json discover --target 1.1.1.1
+mtu-tuner interfaces --format json
+mtu-tuner routes --format json
 ```
 
-### Run without installing
+Profiles: quick (2 probes per search step, 5 final); balanced (3, 10); deep (5, 30). Strict all-packet success is deliberate; packet loss is not treated as proof of a path MTU boundary. `--count` sets search repetitions; profiles control final verification. `--max-time` limits the ICMP search per address, not DNS lookup or optional tracepath. `--minimum`, `--maximum`, `--interval`, `--method auto|do|probe`, `--family`, `--jobs`, `--quiet` are supported. Output: text, JSON, CSV, HTML; monitoring JSON is JSONL. DNS resolves up to 8 addresses per name (maximum 32 overall). Public DNS IPs are optional fallback targets, not proof of global connectivity. Use `--target` for your service or tunnel endpoint.
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/amirkateb/mtu-tuner/main/mtu-tuner.sh | sudo bash
+- **HIGH / VERIFIED_BOUNDARY**: final successful size plus explicit fragmentation/PTB at next size, with no ambiguous search steps.
+- **MEDIUM / VERIFIED_AT_CEILING**: final successful size at the local or requested ceiling; larger packets were not tested.
+- **LOW / BLACK_HOLE_SUSPECTED / INCONCLUSIVE_BOUNDARY**: repeatable failure or loss around the boundary, but no strong proof. Never auto-apply.
+- **NONE**: baseline, final verification, permissions, local limit, or search budget failed; no recommendation.
+
+A successful round-trip ICMP exchange is evidence for that flow; not a guarantee of directional PMTU, TCP/UDP behavior, ECMP, all destinations, or performance. Tracepath and TCP can use other flows. The tool does not silently lower the interface for a discovery result. The smallest measured path is not a universal interface MTU.
+
+## Safe network changes
+
+**Use a console or out-of-band access for the first test.** Inspect the plan first. `--yes` explicitly authorizes committing after checks; interactive mode asks for `YES`. An independent rollback watchdog is armed before mutation. On SSH, a working systemd-run watchdog is required, and automatic commit additionally requires a successful control probe for interface changes. Other SSH mutation modes require interactive confirmation. On a local non-systemd console, a detached watchdog is used. It cannot protect against power loss, kernel panic, a killed watchdog, or systems that kill all session processes. Persistent journals support manual recovery. Never assume SSH safety is absolute.
+
+```sh
+# Preview only (no mutation)
+sudo mtu-tuner apply --target 1.1.1.1 --interface ens3 --mtu 1420 --temporary --dry-run
+# Test temporarily with independent rollback and confirmation
+sudo mtu-tuner apply --target 1.1.1.1 --interface ens3 --mtu 1420 --temporary --rollback-timeout 90
+# Auto-discover then explicitly choose to commit an interface change
+sudo mtu-tuner apply --target 1.1.1.1 --interface ens3
+# Probe above current MTU, if driver supports it; always restores old MTU
+sudo mtu-tuner probe-higher --target 1.1.1.1 --interface ens3 --mtu 1500 --rollback-timeout 120
+# Prefer a scoped route for a single destination (never overwrites existing routes)
+sudo mtu-tuner route --target 203.0.113.10 --mtu 1420 --mss 1380 --dry-run
+sudo mtu-tuner route --target 203.0.113.10 --mtu 1420 --mss 1380
+# Example subnet: only use if the whole subnet shares the same ordinary route
+sudo mtu-tuner route --target 203.0.113.10 --prefix 203.0.113.0/24 --mtu 1420
+sudo mtu-tuner history
+sudo mtu-tuner rollback TRANSACTION_ID
 ```
 
-> For security-sensitive environments, download and inspect the script before executing it.
+Transactions snapshot the intended state, journal each step before writing, refuse simultaneous unresolved transactions in the same namespace, verify readback, verify destination reachability, and reverse started steps on failure or timeout. Rollback refuses to overwrite external changes and reports `rollback_failed`. Restore the newest changes first. `--allow-virtual` is needed for potentially managed virtual interfaces; this is not a recommendation to change Docker/CNI/bridge interfaces. Loopback changes are rejected. IPv6 interfaces with addresses cannot be set below 1280. Runtime route changes are intentionally temporary and restricted to simple main-table unicast routing; complex FIB/ECMP/policy routing is refused. No default route is replaced. Route MSS sets `advmss` (not a universal clamp).
 
----
+### Persistent configuration, without assuming Netplan
 
-# English
-
-## Why MTU Matters
-
-MTU stands for **Maximum Transmission Unit** and determines the largest IP packet that can be transmitted through a network interface without fragmentation\.
-
-A mismatched MTU can cause problems such as:
-
-- Slow websites
-- Unstable VPN or proxy connections
-- Slow image and video loading
-- Stalled downloads
-- Poor performance on CDN\-based services
-- Packet fragmentation
-- Path MTU black holes
-- Unexpected TCP performance degradation
-
-These problems can become more noticeable on VPS networks, VPNs, tunnels, proxies, VLESS/Xray chains, WireGuard links, or networks with non\-standard MTUs\.
-
-Smart MTU Auto Tuner helps detect the actual usable Path MTU instead of relying on guesses\.
-
----
-
-## Features
-
-- Automatic outgoing network interface detection
-- IPv4 Path MTU discovery
-- DF \(`Don't Fragment`\) packet testing
-- Binary search for fast MTU discovery
-- Multi\-packet reliability verification
-- Automatic TCP MSS calculation
-- Temporary MTU configuration
-- Persistent MTU configuration through Netplan
-- Separate Netplan override file
-- Automatic Netplan validation
-- Configuration backups
-- Restore original configuration
-- Network diagnostics
-- Current MTU and route information
-- Interactive terminal menu
-- Colored terminal interface
-- Automatic IPv4 address validation
-- Root privilege verification
-- Dependency checks
-
----
-
-## Interactive Menu
-
-```text
-╔══════════════════════════════════════════════════════════╗
-║                                                          ║
-║                 SMART MTU AUTO TUNER                     ║
-║                                                          ║
-║                     by amirkateb                         ║
-║                                                          ║
-╚══════════════════════════════════════════════════════════╝
-
-Select an option:
-
-  [1] Full Automatic Optimization
-  [2] Find Best Path MTU
-  [3] Apply Temporary MTU
-  [4] Show Current MTU Status
-  [5] Network Diagnostics
-  [6] Restore Original Configuration
-
-  [0] Exit
+```sh
+sudo mtu-tuner apply --target 1.1.1.1 --mtu 1420 --persistent --backend auto --dry-run
+sudo mtu-tuner apply --target 1.1.1.1 --mtu 1420 --persistent --backend networkmanager
+# Explicit ID/category when needed
+sudo mtu-tuner apply --target 1.1.1.1 --mtu 1420 --persistent --backend netplan --netplan-id ens3 --netplan-kind ethernets
 ```
 
----
+| Backend | Strategy / restrictions |
+|---|---|
+| Netplan | Dedicated per-interface YAML override and `netplan generate`; only unambiguous ID association, no `netplan apply` or network restart. |
+| NetworkManager | Modify active connection UUID MTU property, read back; no connection reactivation. Unsupported profile types refused. |
+| systemd-networkd | Dedicated `.network.d/90-mtu-tuner.conf`, only exact single-interface `[Match] Name=` configuration. |
+| ifupdown | Per-interface executable hook (including Debian/Alpine if ifquery confirms the interface). |
+| WireGuard | Explicit canonical `/etc/wireguard/IFACE.conf`, update `[Interface] MTU`; refuse `SaveConfig=true`. |
+| OpenVPN | Explicit `--backend openvpn --config /etc/openvpn/...conf`, config must name exact device; complex configs refused. |
+| systemd fallback | Explicit `--backend systemd` only for ordinary physical interface on a running systemd host; oneshot after network-online. May be overridden by manager or later reconnect. |
+| No supported manager | Temporary tuning, reporting and diagnostics still work. Permanent config is refused instead of guessing. |
 
-## Recommended Usage
+Persistent mode sets and validates **runtime** link MTU, then stages native config for next activation. No blanket restart of networking occurs. Reboot/reconnect validation is the administrator's responsibility. Existing legacy Netplan overrides should be reviewed separately, since they may conflict. Native backend auto-detection is conservative; if ambiguous, use `--dry-run`, choose a verified backend manually, or edit natively. Restore after reboot reverses recorded persistent steps when the host namespace can be identified; it does not blindly restore stale runtime ifindex values. Recheck link state after reconnect.
 
-For most users, select:
+## Advanced tools
 
-```text
-[1] Full Automatic Optimization
+```sh
+mtu-tuner calc --outer 1500 --protocol wireguard4+gre4
+mtu-tuner calc --outer 1500 --protocol custom --custom 96
+sudo mtu-tuner tcp-probing --value 1 --dry-run
+sudo mtu-tuner tcp-probing --value 1 --persistent
+sudo mtu-tuner mss-clamp --interface wg0 --mss 1360 --dry-run
+sudo mtu-tuner mss-clamp --interface wg0 --mss 1360
 ```
 
-Then enter the destination IPv4 address you want to test\.
+The calculator includes WireGuard, GRE, IPIP, SIT, PPPoE, VXLAN, Geneve and custom overhead, including additive layers. Values use base headers; encryption, padding, VLAN, GRE keys, extension headers and nested layer semantics may differ. Xray/VLESS/XHTTP/REALITY is not assigned a fictitious fixed overhead. Tune the underlying transport or actual TUN device. `tcp-probing` changes a global TCP kernel setting only on explicit request (0 disabled, 1 black-hole, 2 always); the nftables MSS clamp adds a separate temporary table and applies only to forwarded SYN/SYN-ACK traffic on the named interface, never increasing a smaller MSS. The user must verify policy and firewall behavior.
 
-Example using a documentation\-only IP address:
+### Cooperating UDP and performance tests
 
-```text
-Enter destination IPv4 address: 203.0.113.10
+Run a short-lived UDP responder only on your own test server and permit only the client address. Restrict its firewall separately. It validates protocol magic, limits packet size, rate and duration, and never amplifies payload. Use both commands on cooperating hosts:
+
+```sh
+# Server example (replace documentation addresses)
+mtu-tuner udp-echo --bind 192.0.2.10 --allow 192.0.2.20 --duration 120
+# Client
+mtu-tuner udp-probe --target 192.0.2.10 --mtu 1420 --count 5
+# Before and after authorized throughput tests (iperf3 -s on own test server)
+mtu-tuner benchmark --target 192.0.2.10 --iperf --authorized --format json > before.json
+# Apply a tested change separately, then repeat under the same conditions
+mtu-tuner benchmark --target 192.0.2.10 --iperf --authorized --format json > after.json
+mtu-tuner compare --before before.json --after after.json
+# Optional bounded HTTP download from an authorized endpoint, no redirects
+mtu-tuner benchmark --target 192.0.2.10 --url https://your-server.example/test.bin --authorized
 ```
 
-> `203.0.113.0/24`, `198.51.100.0/24`, and `192.0.2.0/24` are reserved for documentation. Replace the example with your real destination IP when using the tool.
+UDP and TCP diagnostics are complementary, not a full implementation of RFC 8899/DPLPMTUD. `benchmark` reports ICMP RTT variation, loss, network counters, CPU load averages, optional throughput and HTTP metrics. It does not claim changes improve throughput; comparison needs repeated controlled runs. `iperf3` and `curl` are optional; no unauthorized public speed-test endpoint is automatically contacted.
 
-The tool will:
+### Monitoring and reporting
 
-1. Detect the network interface used to reach the destination\.
-2. Read the current interface MTU\.
-3. Verify connectivity\.
-4. Send IPv4 packets with the DF flag enabled\.
-5. Search for the maximum usable MTU\.
-6. Verify the discovered value using multiple packets\.
-7. Calculate the corresponding TCP MSS\.
-8. Offer to apply the new MTU temporarily\.
-9. Verify connectivity after applying it\.
-10. Offer to save the MTU permanently using Netplan\.
-
----
-
-## Example Result
-
-A result may look similar to:
-
-```text
-Destination        : 203.0.113.10
-Interface          : eth0
-Current MTU        : 1500
-Discovered MTU     : 1396
-IPv4 TCP MSS       : 1356
-ICMP payload       : 1368
+```sh
+mtu-tuner monitor --target 1.1.1.1 --mtu 1420 --interval 30 --samples 10 --save
+mtu-tuner monitor --target 1.1.1.1 --mtu 1420 --format json --webhook https://your-endpoint.example/mtu
+# Telegram credentials via environment, not CLI arguments or reports
+export MTU_TELEGRAM_BOT_TOKEN='123456:REPLACE_ME'
+export MTU_TELEGRAM_CHAT_ID='123456'
+mtu-tuner monitor --target 1.1.1.1 --mtu 1420 --telegram
+mtu-tuner backup --format json > network-snapshot.json
+mtu-tuner history --format json
 ```
 
-For IPv4 ICMP testing:
+Monitoring is read-only and sends opt-in alerts when route/interface MTU/probe status or reported PMTU hint changes. It samples a chosen packet size, rather than doing an expensive full discovery every interval. The service in `examples/` is opt-in; replace the test IP, review privileges and install manually. Root reports and transaction journals are under `/var/lib/mtu-tuner`; non-root reports use `$XDG_STATE_HOME/mtu-tuner` or `~/.local/state/mtu-tuner`. The root journal may contain sensitive VPN config snapshots; keep it private and do not upload it unredacted. `backup` creates a read-only inventory, not a general-purpose full-network restore image. `restore ID` aliases `rollback ID`.
 
-```text
-MTU = ICMP Payload + 28
+CLI exit codes: 0 success, 1 operational/input error, 2 argument parsing error, 3 inconclusive discovery or UDP probe, 4 rollback failure, 130 interrupted. JSON results go to stdout; error/progress messages use stderr. Interactive output supports `NO_COLOR=1`.
+
+## Verification
+
+```sh
+python3 -m unittest discover -s tests -v
+bash tests/integration.sh
 ```
 
-Example:
+Integration creates isolated user/network/mount namespaces and temporary state; if your host disables unprivileged user namespaces or required capabilities, run only the unit tests or use a disposable Linux VM. See `docs/TEST-REPORT.md` for the actual tested scope and outstanding limitations. No claim is made that untested backends have been validated on every Linux distribution.
 
-```text
-1368 + 28 = 1396
-```
-
-For a standard IPv4 TCP connection:
-
-```text
-TCP MSS = MTU - 40
-```
-
-Therefore:
-
-```text
-1396 - 40 = 1356
-```
-
----
-
-## Installation Methods
-
-### Method 1 — Direct installation
-
-```bash
-sudo curl -fsSL https://raw.githubusercontent.com/amirkateb/mtu-tuner/main/mtu-tuner.sh -o /usr/local/bin/mtu-tuner
-sudo chmod +x /usr/local/bin/mtu-tuner
-sudo mtu-tuner
-```
-
-After installation:
-
-```bash
-sudo mtu-tuner
-```
-
-### Method 2 — Clone the repository
-
-```bash
-git clone https://github.com/amirkateb/mtu-tuner.git
-cd mtu-tuner
-chmod +x mtu-tuner.sh
-sudo ./mtu-tuner.sh
-```
-
-### Method 3 — Run directly
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/amirkateb/mtu-tuner/main/mtu-tuner.sh | sudo bash
-```
-
----
-
-## Requirements
-
-The script requires standard Linux networking utilities including:
-
-```text
-bash
-ping
-ip
-grep
-awk
-sed
-cp
-date
-mkdir
-netplan
-```
-
-Root privileges are required because changing interface MTU and applying Netplan configuration require administrative access\.
-
-Persistent configuration currently requires **Netplan**\.
-
-MTU discovery also requires the selected destination to respond to ICMP Echo requests\.
-
----
-
-## How Path MTU Discovery Works
-
-The script uses IPv4 ICMP packets with the **Don’t Fragment** flag\.
-
-Conceptually, it performs tests similar to:
-
-```bash
-ping -4 -M do -s PAYLOAD DESTINATION_IP
-```
-
-It uses a **binary search** to quickly narrow down the largest usable MTU, then performs additional verification to make sure the candidate value is stable\.
-
----
-
-## Temporary MTU
-
-You can test a discovered MTU without saving it permanently\.
-
-Example:
-
-```bash
-ip link set dev eth0 mtu 1396
-```
-
-A temporary MTU change normally disappears when the network interface is recreated or the system is rebooted\.
-
-The tool automatically verifies connectivity after applying a temporary MTU\.
-
----
-
-## Persistent MTU
-
-When persistent configuration is selected, Smart MTU Auto Tuner creates:
-
-```text
-/etc/netplan/99-mtu-tuner.yaml
-```
-
-Example generated configuration:
-
-```yaml
-network:
-  version: 2
-  ethernets:
-    eth0:
-      mtu: 1396
-```
-
-Before applying the configuration, the tool validates Netplan with:
-
-```bash
-netplan generate
-```
-
----
-
-## Backups
-
-Netplan backups are stored under:
-
-```text
-/root/mtu-tuner-backups/
-```
-
----
-
-## Restore Original Configuration
-
-Select:
-
-```text
-[6] Restore Original Configuration
-```
-
-The tool removes the MTU override created by Smart MTU Auto Tuner and reapplies the original Netplan configuration\.
-
----
-
-## Network Diagnostics
-
-The built\-in diagnostics mode can show:
-
-- Selected destination
-- Outgoing interface
-- Current interface MTU
-- IPv4 route
-- Standard ping results
-- MTU probe results
-
-Select:
-
-```text
-[5] Network Diagnostics
-```
-
----
-
-## Choosing a Destination IP
-
-For accurate results, use an IP address that represents the actual path you want to optimize\.
-
-Examples:
-
-- Your upstream VPS
-- Your VPN server
-- Your proxy server
-- Your VLESS/Xray server
-- A remote gateway
-- A frequently accessed destination
-
-For multi\-server infrastructures, test every important segment separately\.
-
-Example:
-
-```text
-Client
-   ↓
-Server A
-   ↓
-Server B
-   ↓
-Foreign Server
-```
-
-You may want to independently test:
-
-```text
-Server A → Server B
-Server B → Foreign Server
-```
-
-because each network path may have a different MTU\.
-
----
-
-## Important Notes
-
-### ICMP must be available
-
-The destination must respond to ICMP Echo requests\. If ICMP is blocked, the script cannot reliably discover Path MTU using its current method\.
-
-### The optimal MTU is path\-specific
-
-The discovered MTU applies to the path between the current server and the destination IP\. Another destination may have a different Path MTU\.
-
-### Lower is not always better
-
-The goal is not to find the lowest possible MTU\. The goal is to find the **largest stable MTU that the entire path can carry without fragmentation**\.
-
-### Remote servers
-
-Changing MTU on a remote server can temporarily affect connectivity\. Use network configuration changes carefully on production systems\.
-
----
-
-## Remove the Installed Command
-
-If installed under `/usr/local/bin`:
-
-```bash
-sudo rm -f /usr/local/bin/mtu-tuner
-```
-
-If a persistent MTU was configured, use **Restore Original Configuration** before removing the script\.
-
----
-
-## Update
-
-```bash
-sudo curl -fsSL https://raw.githubusercontent.com/amirkateb/mtu-tuner/main/mtu-tuner.sh -o /usr/local/bin/mtu-tuner
-sudo chmod +x /usr/local/bin/mtu-tuner
-```
-
-Then:
-
-```bash
-sudo mtu-tuner
-```
-
----
-
-## Repository
-
-```text
-https://github.com/amirkateb/mtu-tuner
-```
-
-## Author
-
-**Amir Kateb**
-
-```text
-https://github.com/amirkateb
-```
-
----
-
-# فارسی
-
-<div dir="rtl">
-
-## معرفی
-
-**Smart MTU Auto Tuner** یک ابزار تعاملی Bash برای لینوکس است که بهترین **Path MTU** بین سرور و یک IP مقصد را به‌صورت خودکار پیدا می‌کند\.
-
-این ابزار با ارسال بسته‌های IPv4 همراه با پرچم **Don’t Fragment \(DF\)** و استفاده از الگوریتم **Binary Search**، بزرگ‌ترین MTU قابل عبور از مسیر را پیدا می‌کند\.
-
-پس از پیدا شدن مقدار مناسب، برنامه می‌تواند MTU را ابتدا به‌صورت موقت اعمال و آزمایش کند و در صورت تأیید کاربر، آن را از طریق Netplan به‌صورت دائمی تنظیم کند\.
-
----
-
-## نصب سریع
-
-برای نصب مستقیم آخرین نسخه از GitHub:
-
-</div>
-
-```bash
-sudo curl -fsSL https://raw.githubusercontent.com/amirkateb/mtu-tuner/main/mtu-tuner.sh -o /usr/local/bin/mtu-tuner \
-&& sudo chmod +x /usr/local/bin/mtu-tuner \
-&& sudo mtu-tuner
-```
-
-<div dir="rtl">
-
-بعد از نصب، هر زمان بخواهید می‌توانید برنامه را با دستور زیر اجرا کنید:
-
-</div>
-
-```bash
-sudo mtu-tuner
-```
-
-<div dir="rtl">
-
-### اجرای مستقیم بدون نصب
-
-</div>
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/amirkateb/mtu-tuner/main/mtu-tuner.sh | sudo bash
-```
-
----
-
-<div dir="rtl">
-
-## چرا MTU اهمیت دارد؟
-
-MTU یا **Maximum Transmission Unit** مشخص می‌کند بزرگ‌ترین بسته IP قابل ارسال از یک رابط شبکه بدون Fragment شدن چقدر است\.
-
-تنظیم نامناسب MTU می‌تواند باعث موارد زیر شود:
-
-- کند شدن وب‌سایت‌ها
-- ناپایداری VPN و Proxy
-- کند شدن تصاویر و ویدیوها
-- توقف یا Stall در دانلودها
-- مشکل در سرویس‌های مبتنی بر CDN
-- Fragment شدن بسته‌ها
-- Path MTU Black Hole
-- افت سرعت TCP
-- ناپایداری تونل‌ها و مسیرهای چندسروره
-
-این مسئله مخصوصاً در VPS، VPN، WireGuard، Xray، VLESS، Proxy و مسیرهای چندمرحله‌ای اهمیت بیشتری پیدا می‌کند\.
-
----
-
-## قابلیت‌ها
-
-- تشخیص خودکار Network Interface
-- پیدا کردن Path MTU در IPv4
-- استفاده از بسته‌های DF
-- Binary Search برای پیدا کردن سریع MTU
-- بررسی پایداری نتیجه با چند Packet
-- محاسبه TCP MSS
-- اعمال موقت MTU
-- اعمال دائمی MTU با Netplan
-- ساخت Netplan Override جداگانه
-- اعتبارسنجی تنظیمات قبل از اعمال
-- تهیه Backup
-- امکان Restore
-- Network Diagnostics
-- نمایش Route و MTU فعلی
-- منوی تعاملی و رنگی
-- اعتبارسنجی IPv4
-- بررسی دسترسی Root
-- بررسی Dependencyها
-
----
-
-## منوی برنامه
-
-</div>
-
-```text
-╔══════════════════════════════════════════════════════════╗
-║                                                          ║
-║                 SMART MTU AUTO TUNER                     ║
-║                                                          ║
-║                     by amirkateb                         ║
-║                                                          ║
-╚══════════════════════════════════════════════════════════╝
-
-Select an option:
-
-  [1] Full Automatic Optimization
-  [2] Find Best Path MTU
-  [3] Apply Temporary MTU
-  [4] Show Current MTU Status
-  [5] Network Diagnostics
-  [6] Restore Original Configuration
-
-  [0] Exit
-```
-
-<div dir="rtl">
-
-برای بیشتر کاربران گزینه زیر مناسب است:
-
-</div>
-
-```text
-[1] Full Automatic Optimization
-```
-
-<div dir="rtl">
-
-سپس IP مقصد واقعی خودتان را وارد کنید\.
-
-نمونه زیر فقط از یک IP رزروشده مخصوص مستندات استفاده می‌کند:
-
-</div>
-
-```text
-Enter destination IPv4 address: 203.0.113.10
-```
-
-<div dir="rtl">
-
-> رنج‌های `203.0.113.0/24`، `198.51.100.0/24` و `192.0.2.0/24` برای مثال‌ها و مستندات رزرو شده‌اند. هنگام استفاده واقعی، IP مقصد خودتان را وارد کنید.
-
-برنامه:
-
-1. Interface مورد استفاده برای رسیدن به مقصد را پیدا می‌کند\.
-2. MTU فعلی را تشخیص می‌دهد\.
-3. ارتباط با مقصد را بررسی می‌کند\.
-4. بسته‌های IPv4 با DF فعال ارسال می‌کند\.
-5. بیشترین MTU قابل عبور را پیدا می‌کند\.
-6. نتیجه را با چند Packet دوباره بررسی می‌کند\.
-7. TCP MSS را محاسبه می‌کند\.
-8. پیشنهاد اعمال موقت MTU را می‌دهد\.
-9. بعد از اعمال، ارتباط را دوباره بررسی می‌کند\.
-10. در صورت تأیید، مقدار را با Netplan دائمی می‌کند\.
-
----
-
-## نمونه نتیجه
-
-</div>
-
-```text
-Destination        : 203.0.113.10
-Interface          : eth0
-Current MTU        : 1500
-Discovered MTU     : 1396
-IPv4 TCP MSS       : 1356
-ICMP payload       : 1368
-```
-
-<div dir="rtl">
-
-برای IPv4 و ICMP:
-
-</div>
-
-```text
-MTU = ICMP Payload + 28
-```
-
-<div dir="rtl">
-
-مثال:
-
-</div>
-
-```text
-1368 + 28 = 1396
-```
-
-<div dir="rtl">
-
-برای TCP معمولی در IPv4:
-
-</div>
-
-```text
-TCP MSS = MTU - 40
-```
-
----
-
-<div dir="rtl">
-
-## روش‌های نصب
-
-### روش اول — نصب مستقیم
-
-</div>
-
-```bash
-sudo curl -fsSL https://raw.githubusercontent.com/amirkateb/mtu-tuner/main/mtu-tuner.sh -o /usr/local/bin/mtu-tuner
-sudo chmod +x /usr/local/bin/mtu-tuner
-sudo mtu-tuner
-```
-
-<div dir="rtl">
-
-پس از نصب:
-
-</div>
-
-```bash
-sudo mtu-tuner
-```
-
-<div dir="rtl">
-
-### روش دوم — Clone کردن Repository
-
-</div>
-
-```bash
-git clone https://github.com/amirkateb/mtu-tuner.git
-cd mtu-tuner
-chmod +x mtu-tuner.sh
-sudo ./mtu-tuner.sh
-```
-
-<div dir="rtl">
-
-### روش سوم — اجرای مستقیم
-
-</div>
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/amirkateb/mtu-tuner/main/mtu-tuner.sh | sudo bash
-```
-
----
-
-<div dir="rtl">
-
-## پیش‌نیازها
-
-</div>
-
-```text
-bash
-ping
-ip
-grep
-awk
-sed
-cp
-date
-mkdir
-netplan
-```
-
-<div dir="rtl">
-
-برنامه برای تغییر MTU و اعمال Netplan به دسترسی **root** نیاز دارد\.
-
-ذخیره دائمی تنظیمات در نسخه فعلی نیازمند **Netplan** است\.
-
-همچنین مقصد باید به ICMP Echo پاسخ بدهد تا Path MTU به‌درستی قابل تشخیص باشد\.
-
----
-
-## تنظیم دائمی
-
-هنگام انتخاب تنظیم دائمی، برنامه فایل زیر را ایجاد می‌کند:
-
-</div>
-
-```text
-/etc/netplan/99-mtu-tuner.yaml
-```
-
-<div dir="rtl">
-
-نمونه:
-
-</div>
-
-```yaml
-network:
-  version: 2
-  ethernets:
-    eth0:
-      mtu: 1396
-```
-
-<div dir="rtl">
-
-قبل از اعمال تنظیمات، برنامه Netplan را اعتبارسنجی می‌کند\.
-
----
-
-## Backup
-
-نسخه‌های پشتیبان Netplan در مسیر زیر ذخیره می‌شوند:
-
-</div>
-
-```text
-/root/mtu-tuner-backups/
-```
-
----
-
-<div dir="rtl">
-
-## بازگرداندن تنظیمات
-
-گزینه زیر را انتخاب کنید:
-
-</div>
-
-```text
-[6] Restore Original Configuration
-```
-
-<div dir="rtl">
-
-برنامه Override ایجادشده توسط MTU Tuner را حذف می‌کند و تنظیمات اصلی Netplan را دوباره اعمال می‌کند\.
-
----
-
-## انتخاب IP مناسب
-
-بهتر است IP مقصدی را انتخاب کنید که مسیر واقعی موردنظر شما را نمایندگی کند؛ مثلاً:
-
-- VPS بعدی در زنجیره
-- VPN Server
-- Proxy Server
-- VLESS/Xray Server
-- Remote Gateway
-- مقصدی که ترافیک شما واقعاً از مسیر آن عبور می‌کند
-
-اگر ساختار چندسروره دارید:
-
-</div>
-
-```text
-Client
-   ↓
-Server A
-   ↓
-Server B
-   ↓
-Foreign Server
-```
-
-<div dir="rtl">
-
-بهتر است مسیرها را جداگانه آزمایش کنید:
-
-</div>
-
-```text
-Server A → Server B
-Server B → Foreign Server
-```
-
-<div dir="rtl">
-
-زیرا Path MTU هر مسیر ممکن است متفاوت باشد\.
-
----
-
-## نکات مهم
-
-### MTU کمتر همیشه بهتر نیست
-
-هدف ابزار پیدا کردن کمترین MTU نیست؛ هدف پیدا کردن **بزرگ‌ترین MTU پایدار و قابل عبور بدون Fragmentation** است\.
-
-### نتیجه وابسته به مسیر است
-
-MTU پیدا شده مربوط به مسیر بین سرور فعلی و IP مقصد است و مقصد دیگری ممکن است Path MTU متفاوتی داشته باشد\.
-
-### ICMP
-
-اگر ICMP توسط مقصد یا شبکه مسدود باشد، ابزار نمی‌تواند با روش فعلی Path MTU را به‌درستی پیدا کند\.
-
-### سرورهای Remote
-
-تغییر MTU می‌تواند روی ارتباط شبکه سرور تأثیر بگذارد\. روی سیستم‌های Production تغییرات شبکه را با دقت انجام دهید\.
-
----
-
-## حذف برنامه
-
-</div>
-
-```bash
-sudo rm -f /usr/local/bin/mtu-tuner
-```
-
-<div dir="rtl">
-
-اگر MTU را دائمی کرده‌اید، بهتر است پیش از حذف از گزینه **Restore Original Configuration** استفاده کنید\.
-
----
-
-## به‌روزرسانی
-
-</div>
-
-```bash
-sudo curl -fsSL https://raw.githubusercontent.com/amirkateb/mtu-tuner/main/mtu-tuner.sh -o /usr/local/bin/mtu-tuner
-sudo chmod +x /usr/local/bin/mtu-tuner
-```
-
-<div dir="rtl">
-
-سپس:
-
-</div>
-
-```bash
-sudo mtu-tuner
-```
-
----
-
-<div dir="rtl">
-
-## سازنده
-
-**Amir Kateb**
-
-GitHub:
-
-</div>
-
-```text
-https://github.com/amirkateb
-```
-
-<div dir="rtl">
-
-Repository:
-
-</div>
-
-```text
-https://github.com/amirkateb/mtu-tuner
-```
-
----
-
-<p align="center">
-  Made with ❤️ for Linux networking
-</p>
+Further technical references: Linux `ip-route(8)`, `ping(8)`, RFC 1191 / 8201 / 8899; [Linux IP sysctl](https://docs.kernel.org/networking/ip-sysctl.html), [Netplan documentation](https://netplan.readthedocs.io/), [nftables header mangling](https://wiki.nftables.org/wiki-nftables/index.php/Mangling_packet_headers).
