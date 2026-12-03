@@ -1,1 +1,5 @@
-t
+{
+  "discover": {"mode": "balanced", "count": 3, "timeout": 1, "interval": 0.2, "jobs": 1},
+  "blackhole": {"mode": "deep", "timeout": 2, "max_time": 180},
+  "monitor": {"interval": 30}
+}

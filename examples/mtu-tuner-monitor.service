@@ -1,0 +1,19 @@
+# Example only. Set target to an endpoint you operate before installing.
+[Unit]
+Description=Smart MTU Auto Tuner read-only monitor
+Wants=network-online.target
+After=network-online.target
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/mtu-tuner monitor --target 192.0.2.10 --mtu 1420 --interval 30 --format json
+Restart=on-failure
+RestartSec=10
+DynamicUser=yes
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+[Install]
+WantedBy=multi-user.target
