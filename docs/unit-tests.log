@@ -1,1 +1,35 @@
-t
+test_ifupdown_hook (test_backends.BackendPlanning.test_ifupdown_hook) ... ok
+test_ipv6_floor (test_backends.BackendPlanning.test_ipv6_floor) ... ok
+test_loopback_refusal (test_backends.BackendPlanning.test_loopback_refusal) ... ok
+test_missing_netplan (test_backends.BackendPlanning.test_missing_netplan) ... ok
+test_netplan_override (test_backends.BackendPlanning.test_netplan_override) ... ok
+test_netplan_wrong_interface (test_backends.BackendPlanning.test_netplan_wrong_interface) ... ok
+test_nm_plan (test_backends.BackendPlanning.test_nm_plan) ... ok
+test_route_metrics_dict (test_backends.BackendPlanning.test_route_metrics_dict) ... ok
+test_route_metrics_list (test_backends.BackendPlanning.test_route_metrics_list) ... ok
+test_unknown_refuses_persistent (test_backends.BackendPlanning.test_unknown_refuses_persistent) ... ok
+test_baseline_fail (test_core.Tests.test_baseline_fail) ... ok
+test_blackhole (test_core.Tests.test_blackhole) ... ok
+test_calc (test_core.Tests.test_calc) ... ok
+test_calc_invalid (test_core.Tests.test_calc_invalid) ... ok
+test_ceiling (test_core.Tests.test_ceiling) ... ok
+test_dns_invalid (test_core.Tests.test_dns_invalid) ... ok
+test_dry_run_redacts (test_core.Tests.test_dry_run_redacts) ... ok
+test_duplicate (test_core.Tests.test_duplicate) ... ok
+test_exact (test_core.Tests.test_exact) ... ok
+test_external_change (test_core.Tests.test_external_change) ... ok
+test_file_roundtrip (test_core.Tests.test_file_roundtrip) ... ok
+test_final_fail (test_core.Tests.test_final_fail) ... ok
+test_ipv6 (test_core.Tests.test_ipv6) ... ok
+test_local_limit (test_core.Tests.test_local_limit) ... ok
+test_new_file (test_core.Tests.test_new_file) ... ok
+test_parser (test_core.Tests.test_parser) ... ok
+test_symlink (test_core.Tests.test_symlink) ... ok
+test_user_ceiling (test_core.Tests.test_user_ceiling) ... ok
+test_wg_insert (test_core.Tests.test_wg_insert) ... ok
+test_wg_replace (test_core.Tests.test_wg_replace) ... ok
+
+----------------------------------------------------------------------
+Ran 30 tests in 0.013s
+
+OK

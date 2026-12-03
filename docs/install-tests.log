@@ -1,0 +1,12 @@
+2.0.0
+
+Installed successfully: /usr/local/bin/mtu-tuner
+Run: mtu-tuner doctor
+     sudo mtu-tuner
+2.0.0
+
+Installed successfully: /usr/local/bin/mtu-tuner
+Run: mtu-tuner doctor
+     sudo mtu-tuner
+Removed binaries. Preserved state, backups and any committed changes at /var/lib/mtu-tuner. Stop any monitor service you installed separately.
+PASS: isolated install, upgrade, uninstall

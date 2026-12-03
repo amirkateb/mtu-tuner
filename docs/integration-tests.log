@@ -1,0 +1,10 @@
+PASS: real link discovery 198.51.100.2 1500
+PASS: real link discovery 2001:db8:2::2 1500
+PASS: dry-run changes nothing
+PASS: apply and explicit rollback
+PASS: post-verification failure auto-rollback
+PASS: independent watchdog after SIGKILL
+PASS: scoped route + MSS + rollback
+PASS: monitor JSONL
+PASS: probe above current link MTU and restore
+PASS: cooperating UDP echo (1420 bytes)
