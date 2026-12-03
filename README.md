@@ -1,34 +1,218 @@
-# Smart MTU Auto Tuner · 2.0.0
+<div align="center">
 
-**by amirkateb** | Linux MTU discovery, diagnostics and reversible tuning
+# Smart MTU Auto Tuner
 
-Netplan is **not** required. A modular Python 3.9+ standard-library implementation is launched through Bash; no pip packages, downloads, or network reconfiguration occur at installation. The interactive terminal has 24 tools; every critical operation also has a CLI.
+**Linux MTU discovery, diagnostics and reversible network tuning**
 
-## Quick start
+[![Version](https://img.shields.io/badge/version-2.0.0-blue)](https://github.com/amirkateb/mtu-tuner)
+![Platform](https://img.shields.io/badge/platform-Linux-orange)
+![Python](https://img.shields.io/badge/Python-3.9%2B-3776AB)
+![Netplan](https://img.shields.io/badge/Netplan-optional-success)
 
-```sh
-unzip smart-mtu-auto-tuner-v2.0.0.zip
-cd mtu-tuner-2.0.0
-./mtu-tuner doctor
-./mtu-tuner status
-./mtu-tuner discover --target 1.1.1.1 --mode balanced --save
-sudo ./mtu-tuner              # interactive menu (mutations require root)
-sudo bash install.sh          # optional system-wide installation
-mtu-tuner --help
+**by [amirkateb](https://github.com/amirkateb)**
+
+[Installation](#installation) · [Usage](#discovery-and-diagnostics) · [Safe changes](#safe-network-changes) · [Verification](#verification) · [راهنمای فارسی](#persian)
+
+</div>
+
+Netplan is **not** required. A modular Python 3.9+ standard-library implementation is launched through Bash; no pip packages or Docker are required. The interactive terminal has 24 tools and critical operations also have a CLI. The local installer does not fetch dependencies, restart networking or apply an MTU change.
+
+## Installation
+
+### 1. Install prerequisites
+
+Linux with Bash, Python 3.9+, iproute2, iputils ping and flock is required. Install Git for the clone method, or curl and tar for the archive method. Administrative access is required for system-wide installation and network changes, not necessarily for discovery. If logged in as root, omit `sudo` (or install it on systems without it).
+
+**Debian / Ubuntu**
+
+```bash
+sudo apt update
+sudo apt install -y git bash python3 iproute2 iputils-ping util-linux
 ```
 
-You may also run `bash mtu-tuner.sh` from the extracted directory. Keep its sibling `launch.py` and `mtutuner/` modules. Run `sudo bash uninstall.sh` to remove an installed copy after rolling back committed transactions; `--keep-changes` explicitly preserves them. History is always kept. No network service is restarted by the installer.
+**RHEL / Rocky / AlmaLinux / Fedora**
 
-### Dependencies
+```bash
+sudo dnf install -y git bash python3 iproute iputils util-linux
+```
 
-| Platform | Required packages (install yourself, if missing) | Optional tools |
-|---|---|---|
-| Debian / Ubuntu | `sudo apt install python3 iproute2 iputils-ping util-linux` | `iputils-tracepath iperf3 curl nftables` |
-| RHEL / Rocky / AlmaLinux / Fedora | `sudo dnf install python3 iproute iputils util-linux` | `iperf3 curl nftables` |
-| Alpine (Python 3.9+) | `apk add python3 bash iproute2 iputils util-linux` | `iperf3 curl nftables` |
-| Arch | `sudo pacman -S python iproute2 iputils util-linux` | `iperf3 curl nftables` |
+**Alpine Linux (as root)**
 
-Use the iputils implementation of ping, not a BusyBox ping with incomplete DF options. Discovery is usable without root where ping privileges permit it; `-M probe` may fall back to `-M do`. Linux only. Persistent backend availability depends on the active manager and config, not the distribution name. Package names may vary with release.
+```sh
+apk add git bash python3 iproute2 iputils util-linux coreutils
+```
+
+**Arch Linux** (use the normal full-system upgrade procedure to avoid partial upgrades)
+
+```bash
+sudo pacman -Syu --needed git bash python iproute2 iputils util-linux
+```
+
+| Optional tool | Purpose |
+|---|---|
+| `tracepath` (Debian/Ubuntu: `iputils-tracepath`) | Complementary path diagnostics |
+| `iperf3` | Authorized throughput tests |
+| `curl` | HTTP benchmarks / archive downloads |
+| `nftables` | Explicit MSS clamping operations |
+| `systemd-run` | Independent rollback watchdog for SSH changes |
+
+Package names and Python versions vary with distribution release. Older systems may need a supported newer Python; check `python3 --version`. Use the iputils implementation of ping, not a BusyBox ping with incomplete DF options. Netplan is only needed if selecting its persistent backend.
+
+### 2. Install directly from GitHub (recommended)
+
+Run from a writable directory that does not already contain a folder named `mtu-tuner`:
+
+```bash
+git clone --depth 1 https://github.com/amirkateb/mtu-tuner.git
+cd mtu-tuner
+bash ./mtu-tuner doctor
+# Inspect the downloaded source and installer before running as root.
+sudo bash install.sh
+```
+
+Quick command (after installing dependencies and trusting the source):
+
+```bash
+git clone --depth 1 https://github.com/amirkateb/mtu-tuner.git && cd mtu-tuner && sudo bash install.sh
+```
+
+The `main` branch is mutable. For a reproducible installation, clone the repository and check out an independently verified commit or tag before running the installer. Do not pipe remote code directly into a root shell.
+
+### 3. Install without Git (GitHub source archive)
+
+Install `curl`, `tar` and the runtime prerequisites first. For example, on Debian/Ubuntu:
+
+```bash
+sudo apt install -y curl tar ca-certificates bash python3 iproute2 iputils-ping util-linux
+```
+
+Download and extract as an ordinary user, inspect the files, then install:
+
+```bash
+workdir=$(mktemp -d)
+curl -fL --retry 3 https://github.com/amirkateb/mtu-tuner/archive/refs/heads/main.tar.gz -o "$workdir/source.tar.gz" &&
+tar -xzf "$workdir/source.tar.gz" -C "$workdir" &&
+cd "$workdir/mtu-tuner-main"
+```
+
+Only proceed after the download/extraction succeeds and after inspecting the source:
+
+```bash
+sudo bash install.sh
+```
+
+The archive contains the full project. Downloading only `install.sh` or `mtu-tuner.sh` is insufficient because both depend on sibling files. The archive is from the current `main` branch, not necessarily a tagged release.
+
+### 4. Verify and launch
+
+```bash
+command -v mtu-tuner
+mtu-tuner --version
+mtu-tuner doctor
+mtu-tuner status
+mtu-tuner discover --target 1.1.1.1 --mode balanced --save
+sudo mtu-tuner
+```
+
+The installer creates:
+
+| Location | Purpose |
+|---|---|
+| `/usr/local/bin/mtu-tuner` | Command (symbolic link) |
+| `/usr/local/lib/mtu-tuner/` | Installed code, examples and documentation |
+| `/var/lib/mtu-tuner/` | Protected root state, history and transaction journals |
+
+If discovery requires elevated ping privileges, rerun it with `sudo`. Discovery alone does not change MTU. Use `--dry-run` before changing anything, especially on an SSH-only VPS.
+
+### Run without system-wide installation
+
+From the cloned or extracted project directory:
+
+```bash
+bash ./mtu-tuner doctor
+bash ./mtu-tuner discover --target 1.1.1.1 --mode balanced
+sudo bash ./mtu-tuner
+```
+
+If you have the original distribution ZIP instead:
+
+```bash
+unzip smart-mtu-auto-tuner-v2.0.0.zip
+cd mtu-tuner-2.0.0
+bash ./mtu-tuner doctor
+sudo bash install.sh
+```
+
+`bash mtu-tuner.sh` also works from the source directory. Keep `launch.py` and the `mtutuner/` package beside the launcher.
+
+## Upgrade and maintenance
+
+### Update an existing version 2 installation
+
+From the original Git clone (replace the example path):
+
+```bash
+cd ~/mtu-tuner
+git status --short
+git pull --ff-only
+# Review the incoming source before reinstalling.
+sudo bash install.sh
+mtu-tuner --version
+mtu-tuner doctor
+```
+
+If you installed from an archive or removed the original clone, repeat the GitHub installation in a fresh directory. Merely running `git pull` does not update the installed copy. Stop any running monitor or active mutation before upgrading. The installer preserves state and refuses to replace the application while unresolved transactions exist. Use `sudo mtu-tuner history` and `sudo mtu-tuner rollback TRANSACTION_ID` to resolve transactions as appropriate; investigate any rollback failure before retrying. Do not delete journals to bypass this check. Restart separately installed monitor services only if needed.
+
+### Migrate from the legacy single-file version 1
+
+Version 2 refuses to overwrite an unrelated `/usr/local/bin/mtu-tuner`. If you installed v1 using the old standalone script, inspect the existing command first:
+
+```bash
+command -v mtu-tuner
+ls -l /usr/local/bin/mtu-tuner
+file /usr/local/bin/mtu-tuner
+```
+
+Only if you confirm it is your old standalone v1 file (not an unrelated program or the managed v2 symbolic link), move it to a unique backup name:
+
+```bash
+sudo mv -i /usr/local/bin/mtu-tuner "/usr/local/bin/mtu-tuner.v1-backup.$(date +%Y%m%d-%H%M%S)"
+```
+
+Then run `sudo bash install.sh` from the v2 source directory. Existing v1 Netplan overrides and other previously applied settings are **not** automatically migrated or removed; inspect them separately. Do not reset the network just to install the new program.
+
+### Uninstall
+
+If you installed a monitor service separately, stop/disable it first. Inspect history and roll back committed changes newest-first if you want to restore the prior network settings:
+
+```bash
+sudo mtu-tuner history
+# Replace TRANSACTION_ID with the actual ID; repeat as required.
+sudo mtu-tuner rollback TRANSACTION_ID
+sudo bash /usr/local/lib/mtu-tuner/uninstall.sh
+```
+
+To remove the software but intentionally retain committed network changes:
+
+```bash
+sudo bash /usr/local/lib/mtu-tuner/uninstall.sh --keep-changes
+```
+
+Unresolved transactions still block removal. The uninstaller preserves `/var/lib/mtu-tuner/` and does not erase backups or history. Keep state private. A manually installed monitor service must be removed separately.
+
+### Troubleshooting installation
+
+| Error / symptom | Action |
+|---|---|
+| `Missing python3`, `ip`, `ping` or `flock` | Install the missing prerequisites above and rerun the installer. |
+| Python version too old | Use Python 3.9+ available as `python3`. |
+| `Existing unrelated /usr/local/bin/mtu-tuner` | Inspect the command; migrate only a confirmed legacy v1 installation. |
+| `Existing unmanaged install directory` | Inspect the directory and its ownership; do not overwrite unknown files. |
+| `Unresolved transaction` | Inspect history and safely resolve the transaction; do not erase state. |
+| `destination path ... already exists` | Use the original clone or clone into a new directory. |
+| `mtu-tuner: command not found` | Check `ls -l /usr/local/bin/mtu-tuner` and your PATH; try `/usr/local/bin/mtu-tuner --version`. |
+| Netplan is missing | No action needed for discovery or runtime tuning; use an appropriate supported persistent backend if required. |
+| SSH change refused | Use a working systemd watchdog or out-of-band console; do not bypass the safety check. |
 
 ## Discovery and diagnostics
 
@@ -160,3 +344,73 @@ bash tests/integration.sh
 Integration creates isolated user/network/mount namespaces and temporary state; if your host disables unprivileged user namespaces or required capabilities, run only the unit tests or use a disposable Linux VM. See `docs/TEST-REPORT.md` for the actual tested scope and outstanding limitations. No claim is made that untested backends have been validated on every Linux distribution.
 
 Further technical references: Linux `ip-route(8)`, `ping(8)`, RFC 1191 / 8201 / 8899; [Linux IP sysctl](https://docs.kernel.org/networking/ip-sysctl.html), [Netplan documentation](https://netplan.readthedocs.io/), [nftables header mangling](https://wiki.nftables.org/wiki-nftables/index.php/Mangling_packet_headers).
+
+
+<a id="persian"></a>
+## راهنمای فارسی نصب و استفاده
+
+نسخه ۲ یک برنامه ماژولار برای تشخیص و عیب‌یابی MTU در لینوکس است. نصب Netplan، Docker و بسته‌های pip الزامی نیست. برای تنظیم دائمی، مدیر شبکه فعال باید پشتیبانی شود؛ در غیر این صورت تشخیص و تغییر موقت همچنان در دسترس است.
+
+### نصب مستقیم روی Ubuntu و Debian
+
+```bash
+sudo apt update
+sudo apt install -y git bash python3 iproute2 iputils-ping util-linux
+git clone --depth 1 https://github.com/amirkateb/mtu-tuner.git
+cd mtu-tuner
+bash ./mtu-tuner doctor
+sudo bash install.sh
+```
+
+پس از بررسی کد، نسخه کوتاه دستور نصب:
+
+```bash
+git clone --depth 1 https://github.com/amirkateb/mtu-tuner.git && cd mtu-tuner && sudo bash install.sh
+```
+
+اگر با کاربر root وارد شده‌اید، `sudo` را حذف کنید. برای سایر توزیع‌ها و نصب بدون Git، بخش [Installation](#installation) را ببینید. نسخه شاخه main ممکن است تغییر کند؛ برای نصب قابل تکرار از commit یا tag بررسی‌شده استفاده کنید. تنها دانلود فایل Bash کافی نیست.
+
+### اجرا و بررسی اولیه
+
+```bash
+mtu-tuner --version
+mtu-tuner doctor
+mtu-tuner status
+mtu-tuner discover --targets 1.1.1.1,8.8.8.8 --mode deep --save
+sudo mtu-tuner
+```
+
+برای مشاهده پیش‌نمایش یک تغییر بدون اعمال آن (عدد و نام رابط نمونه هستند):
+
+```bash
+sudo mtu-tuner apply --target 1.1.1.1 --interface ens3 --mtu 1420 --temporary --dry-run
+```
+
+عدد ۱۴۲۰ الزاماً بهترین MTU برای سرور شما نیست. نتیجه هر مسیر مستقل است. ابتدا تست کنید؛ تغییر واقعی را با دسترسی کنسول پشتیبان و مکانیزم بازگشت انجام دهید. نبود پاسخ ICMP به‌تنهایی اثبات محدودیت MTU نیست.
+
+### به‌روزرسانی
+
+```bash
+cd ~/mtu-tuner
+git pull --ff-only
+sudo bash install.sh
+mtu-tuner --version
+```
+
+مسیر بالا را با مسیر واقعی کلون جایگزین کنید. پیش از نصب مجدد کد را بررسی و تغییرات حل‌نشده شبکه را تعیین تکلیف کنید. اگر کلون قبلی موجود نیست، در پوشه‌ای تازه دوباره پروژه را کلون کنید. تاریخچه حفظ می‌شود. در صورت وجود نسخه تک‌فایلی قدیمی، بخش [مهاجرت نسخه ۱](#migrate-from-the-legacy-single-file-version-1) را بخوانید؛ نصب‌کننده به‌صورت خودکار فایل ناشناخته را حذف نمی‌کند.
+
+### حذف برنامه
+
+ابتدا سرویس مانیتورینگ نصب‌شده به‌صورت دستی را متوقف کنید. با `sudo mtu-tuner history` شناسه تغییرات را ببینید و در صورت نیاز با `sudo mtu-tuner rollback TRANSACTION_ID` از آخرین تغییر به اولین تغییر بازگردانید. سپس:
+
+```bash
+sudo bash /usr/local/lib/mtu-tuner/uninstall.sh
+```
+
+اگر عمداً قصد نگهداری تنظیمات اعمال‌شده را دارید:
+
+```bash
+sudo bash /usr/local/lib/mtu-tuner/uninstall.sh --keep-changes
+```
+
+فایل‌های تاریخچه و پشتیبان باقی می‌مانند. راهنمای کامل‌تر: [راهنمای فارسی](docs/راهنمای-فارسی.md) و [گزارش تست‌ها و محدودیت‌ها](docs/TEST-REPORT.md).
